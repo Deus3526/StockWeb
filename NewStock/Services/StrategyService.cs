@@ -22,4 +22,18 @@ public sealed class StrategyService(NewStockContext db)
 
         return rows;
     }
+
+    /// <summary>
+    /// 執行 <c>[dbo].[Strategy隔日沖]</c>。
+    /// </summary>
+    public async Task<IReadOnlyList<StrategyDayTradeRow>> GetDayTradeAsync(
+        DateOnly date,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await db.Database
+            .SqlQuery<StrategyDayTradeRow>($"exec [dbo].[Strategy隔日沖] @date={date}")
+            .ToListAsync(cancellationToken);
+
+        return rows;
+    }
 }

@@ -20,6 +20,12 @@ public sealed class StrategyBreakoutAfter15DaysRow
 
     public long 成交量 { get; set; }
 
+    public double? MA5 { get; set; }
+
+    public double? MA10 { get; set; }
+
+    public double? MA20 { get; set; }
+
     public double? MA60 { get; set; }
 
     public double? MA120 { get; set; }

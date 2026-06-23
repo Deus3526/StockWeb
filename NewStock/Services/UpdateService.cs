@@ -114,6 +114,7 @@ public class UpdateService
     /// FinMind <c>Trading_Volume</c> 為股數，<see cref="StockDayInfo.成交量"/> 存張數（除以 1000），欄位為 <see cref="long"/>；
     /// <see cref="StockDayInfo.成交筆數"/> 對應 FinMind <c>Trading_turnover</c>。
     /// 平盤價／漲幅見 <see cref="TaiwanStockPriceResponse.平盤價"/>／<see cref="TaiwanStockPriceResponse.漲幅"/> 與 <see cref="TaiwanStockPriceResponse.Spread"/>。
+    /// 若 FinMind 回傳 <c>close</c> 小於等於 0，視為無有效成交價：開高低收與平盤價沿用前一有效盤後收盤價、漲幅寫 0；找不到前一有效收盤價則略過該列。
     /// 完成日線寫入後，比對「先前最後一筆盤後日」（庫內最大盤後日；若尚無盤後列則見 <see cref="FallbackLatestDateWhenNoStockDayInfo"/>）與本次 <c>tradingDay</c>：若<strong>不同曆週</strong>則以 <see cref="DateOnlyExtensions.GetMondayOfCalendarWeek"/>（<c>tradingDay</c> 所屬曆週之週一，該日休市亦可）呼叫 <see cref="UpdateTaiwanStockWeekKAsync"/>；若<strong>不同曆月</strong>則以 <see cref="DateOnlyExtensions.GetFirstDayOfCalendarMonth"/>（<c>tradingDay</c> 所屬曆月 1 日）呼叫 <see cref="UpdateTaiwanStockMonthKAsync"/>。
     /// （另可於此串接 <see cref="UpdateTaiwanStockKBarAsync"/> 置換當日分 K；為避免 FinMind API 過於頻繁，目前程式已註解關閉，需要時可自行還原。）
     /// </remarks>
@@ -138,20 +139,42 @@ public class UpdateService
 
         var rows = await _finmindApiClient.GetTaiwanStockPriceForTradingDayAsync(tradingDay, cancellationToken);
 
+        var previousCloseFromDate = tradingDay.AddYears(-1);
+        var zeroCloseStockIds = rows
+            .Where(dto => dto.Close <= 0 && allowedStockIds.Contains(dto.StockIdShort))
+            .Select(dto => dto.StockIdShort)
+            .Distinct()
+            .ToArray();
+
+        var previousCloseMap = zeroCloseStockIds.Length == 0
+            ? new Dictionary<short, double>()
+            : (await _db.StockDayInfos.AsNoTracking()
+                .Where(x =>
+                    zeroCloseStockIds.Contains(x.StockId) &&
+                    x.DataType == StockDayInfoDataTypeEnum.盤後 &&
+                    x.Date >= previousCloseFromDate &&
+                    x.Date < tradingDay &&
+                    x.收盤價 > 0)
+                .OrderByDescending(x => x.Date)
+                .Select(x => new { x.StockId, x.收盤價 })
+                .ToListAsync(cancellationToken))
+            .GroupBy(x => x.StockId)
+            .ToDictionary(g => g.Key, g => g.First().收盤價);
+
         var inserted = 0;
-        var skippedNotInStockInfo = 0;
         var skippedStockIds = new HashSet<short>();
+        var carriedForwardZeroCloseStockIds = new HashSet<short>();
+        var skippedZeroCloseWithoutPreviousStockIds = new HashSet<short>();
 
         foreach (var dto in rows)
         {
             if (!allowedStockIds.Contains(dto.StockIdShort))
             {
-                skippedNotInStockInfo++;
                 skippedStockIds.Add(dto.StockIdShort);
                 continue;
             }
 
-            _db.StockDayInfos.Add(new StockDayInfo
+            var stockDayInfo = new StockDayInfo
             {
                 Date = tradingDay,
                 StockId = dto.StockIdShort,
@@ -164,7 +187,26 @@ public class UpdateService
                 成交筆數 = dto.TradingTurnover,
                 漲幅 = dto.漲幅,
                 平盤價 = dto.平盤價,
-            });
+            };
+
+            if (stockDayInfo.收盤價 <= 0)
+            {
+                if (!previousCloseMap.TryGetValue(dto.StockIdShort, out var previousClose))
+                {
+                    skippedZeroCloseWithoutPreviousStockIds.Add(dto.StockIdShort);
+                    continue;
+                }
+
+                stockDayInfo.開盤價 = previousClose;
+                stockDayInfo.最高價 = previousClose;
+                stockDayInfo.最低價 = previousClose;
+                stockDayInfo.收盤價 = previousClose;
+                stockDayInfo.平盤價 = previousClose;
+                stockDayInfo.漲幅 = 0;
+                carriedForwardZeroCloseStockIds.Add(dto.StockIdShort);
+            }
+
+            _db.StockDayInfos.Add(stockDayInfo);
             inserted++;
         }
 
@@ -205,22 +247,51 @@ public class UpdateService
         }
         */
 
-        string? message = null;
-        if (skippedNotInStockInfo > 0)
+        var messages = new List<string>();
+        void AddMessage(string text, IReadOnlyCollection<short> stockIds)
         {
-            message =
-                $"已略過 {skippedNotInStockInfo} 筆 TaiwanStockPrice 列（{skippedStockIds.Count} 個不重複代號未見於 StockInfo；可能為已下市、或新股／尚未同步，可視需要執行 UpdateStockInfo）。";
-            if (skippedStockIds.Count <= 30)
-                message += " 代號：" + string.Join(",", skippedStockIds.Order());
+            if (stockIds.Count <= 30)
+                text += " 代號：" + string.Join(",", stockIds.Order());
+            messages.Add(text);
         }
 
-        _logger.LogInformation($"TaiwanStockPrice 更新：TradingDay={tradingDay:yyyy-MM-dd}, ApiRows={rows.Count}, Inserted={inserted}, SkippedNotInStockInfo={skippedNotInStockInfo}");
+        if (skippedStockIds.Count > 0)
+        {
+            AddMessage(
+                $"已略過 {skippedStockIds.Count} 筆 TaiwanStockPrice 列（未見於 StockInfo；可能為已下市、或新股／尚未同步，可視需要執行 UpdateStockInfo）。",
+                skippedStockIds);
+        }
+
+        if (carriedForwardZeroCloseStockIds.Count > 0)
+        {
+            AddMessage(
+                $"已修正 {carriedForwardZeroCloseStockIds.Count} 筆收盤價 <= 0 的 TaiwanStockPrice 列：開高低收與平盤價沿用前一有效盤後收盤價，漲幅設為 0。",
+                carriedForwardZeroCloseStockIds);
+        }
+
+        if (skippedZeroCloseWithoutPreviousStockIds.Count > 0)
+        {
+            AddMessage(
+                $"已略過 {skippedZeroCloseWithoutPreviousStockIds.Count} 筆收盤價 <= 0 且找不到前一有效盤後收盤價的 TaiwanStockPrice 列。",
+                skippedZeroCloseWithoutPreviousStockIds);
+        }
+
+        var message = messages.Count == 0 ? null : string.Join(" ", messages);
+
+        _logger.LogInformation(
+            "TaiwanStockPrice 更新：TradingDay={TradingDay:yyyy-MM-dd}, ApiRows={ApiRows}, Inserted={Inserted}, SkippedNotInStockInfo={SkippedNotInStockInfo}, CarriedForwardZeroClose={CarriedForwardZeroClose}, SkippedZeroCloseWithoutPrevious={SkippedZeroCloseWithoutPrevious}",
+            tradingDay,
+            rows.Count,
+            inserted,
+            skippedStockIds.Count,
+            carriedForwardZeroCloseStockIds.Count,
+            skippedZeroCloseWithoutPreviousStockIds.Count);
 
         return new UpdateStockDayInfoResult(
             TradingDay: tradingDay,
             ApiRowCount: rows.Count,
             Inserted: inserted,
-            SkippedNotInStockInfo: skippedNotInStockInfo,
+            SkippedNotInStockInfo: skippedStockIds.Count,
             Message: message,
             WeekK: weekKResult,
             MonthK: monthKResult,
