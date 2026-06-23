@@ -105,7 +105,8 @@ public class UpdateService
 
     /// <summary>
     /// 依 FinMind <c>TaiwanStockPrice</c>（單一交易日），更新資料庫 <see cref="StockDayInfo"/>。
-    /// 先刪除庫中所有 <see cref="StockDayInfoDataTypeEnum.即時"/> 列，再以 <see cref="StockDayInfo"/>「盤後」之最大 <see cref="StockDayInfo.Date"/>（若尚無任何盤後列則比照 StockWeb 使用 2021-01-04）對照 <see cref="TaiwanTradingDay"/>，找嚴格晚於該日之最近一個交易日（必要時先呼叫 <see cref="UpdateTaiwanTradingDaysAsync"/>）。
+    /// 未指定 <paramref name="date"/> 時，先刪除庫中所有 <see cref="StockDayInfoDataTypeEnum.即時"/> 列，再以 <see cref="StockDayInfo"/>「盤後」之最大 <see cref="StockDayInfo.Date"/>（若尚無任何盤後列則比照 StockWeb 使用 2021-01-04）對照 <see cref="TaiwanTradingDay"/>，找嚴格晚於該日之最近一個交易日（必要時先呼叫 <see cref="UpdateTaiwanTradingDaysAsync"/>）。
+    /// 指定 <paramref name="date"/> 時，視為重跑該交易日：寫入前先刪除 <see cref="StockDayInfo.Date"/> 等於該日之既有日線資料。
     /// </summary>
     /// <remarks>
     /// 僅寫入 <see cref="StockInfo"/> 已存在之 StockId（外鍵）；若 FinMind 回傳之列不在 StockInfo，則略過並於回應附訊息（如下市、新股未同步等基本資料）。
@@ -118,21 +119,40 @@ public class UpdateService
     /// 完成日線寫入後，比對「先前最後一筆盤後日」（庫內最大盤後日；若尚無盤後列則見 <see cref="FallbackLatestDateWhenNoStockDayInfo"/>）與本次 <c>tradingDay</c>：若<strong>不同曆週</strong>則以 <see cref="DateOnlyExtensions.GetMondayOfCalendarWeek"/>（<c>tradingDay</c> 所屬曆週之週一，該日休市亦可）呼叫 <see cref="UpdateTaiwanStockWeekKAsync"/>；若<strong>不同曆月</strong>則以 <see cref="DateOnlyExtensions.GetFirstDayOfCalendarMonth"/>（<c>tradingDay</c> 所屬曆月 1 日）呼叫 <see cref="UpdateTaiwanStockMonthKAsync"/>。
     /// （另可於此串接 <see cref="UpdateTaiwanStockKBarAsync"/> 置換當日分 K；為避免 FinMind API 過於頻繁，目前程式已註解關閉，需要時可自行還原。）
     /// </remarks>
-    public async Task<UpdateStockDayInfoResult> UpdateStockDayInfoAsync()
+    public async Task<UpdateStockDayInfoResult> UpdateStockDayInfoAsync(DateOnly? date = null)
     {
         var cancellationToken = _httpContextAccessor.HttpContext?.RequestAborted ?? CancellationToken.None;
 
-        await _db.StockDayInfos
-            .Where(x => x.DataType == StockDayInfoDataTypeEnum.即時)
-            .ExecuteDeleteAsync(cancellationToken);
+        DateOnly tradingDay;
+        DateOnly latestDateInStockDayInfo;
+        if (date.HasValue)
+        {
+            tradingDay = date.Value;
 
-        var latestDateInStockDayInfo = await _db.StockDayInfos
-            .Where(x => x.DataType == StockDayInfoDataTypeEnum.盤後)
-            .OrderByDescending(x => x.Date)
-            .Select(x => (DateOnly?)x.Date)
-            .FirstOrDefaultAsync(cancellationToken) ?? FallbackLatestDateWhenNoStockDayInfo;
+            await _db.StockDayInfos
+                .Where(x => x.Date == tradingDay)
+                .ExecuteDeleteAsync(cancellationToken);
 
-        var tradingDay = await GetNextStockDayInfoTradingDayAsync(latestDateInStockDayInfo, cancellationToken);
+            latestDateInStockDayInfo = await _db.StockDayInfos
+                .Where(x => x.DataType == StockDayInfoDataTypeEnum.盤後 && x.Date < tradingDay)
+                .OrderByDescending(x => x.Date)
+                .Select(x => (DateOnly?)x.Date)
+                .FirstOrDefaultAsync(cancellationToken) ?? FallbackLatestDateWhenNoStockDayInfo;
+        }
+        else
+        {
+            await _db.StockDayInfos
+                .Where(x => x.DataType == StockDayInfoDataTypeEnum.即時)
+                .ExecuteDeleteAsync(cancellationToken);
+
+            latestDateInStockDayInfo = await _db.StockDayInfos
+                .Where(x => x.DataType == StockDayInfoDataTypeEnum.盤後)
+                .OrderByDescending(x => x.Date)
+                .Select(x => (DateOnly?)x.Date)
+                .FirstOrDefaultAsync(cancellationToken) ?? FallbackLatestDateWhenNoStockDayInfo;
+
+            tradingDay = await GetNextStockDayInfoTradingDayAsync(latestDateInStockDayInfo, cancellationToken);
+        }
 
         var allowedStockIds =
             await _db.StockInfos.AsNoTracking().Select(s => s.StockId).ToHashSetAsync(cancellationToken);
