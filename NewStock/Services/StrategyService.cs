@@ -36,4 +36,60 @@ public sealed class StrategyService(NewStockContext db)
 
         return rows;
     }
+
+    /// <summary>
+    /// 執行 <c>[dbo].[Strategy隔日沖V2]</c>。
+    /// </summary>
+    public async Task<IReadOnlyList<StrategyDayTradeV2Row>> GetDayTradeV2Async(
+        DateOnly date,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await db.Database
+            .SqlQuery<StrategyDayTradeV2Row>($"exec [dbo].[Strategy隔日沖V2] @date={date}")
+            .ToListAsync(cancellationToken);
+
+        return rows;
+    }
+
+    /// <summary>
+    /// 執行 <c>[dbo].[Strategy隔日沖V3昨日漲停]</c>。
+    /// </summary>
+    public async Task<IReadOnlyList<StrategyDayTradeV3PreviousLimitUpRow>> GetDayTradeV3PreviousLimitUpAsync(
+        DateOnly date,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await db.Database
+            .SqlQuery<StrategyDayTradeV3PreviousLimitUpRow>($"exec [dbo].[Strategy隔日沖V3昨日漲停] @date={date}")
+            .ToListAsync(cancellationToken);
+
+        return rows;
+    }
+
+    /// <summary>
+    /// 執行 <c>[dbo].[Strategy10日線放量上漲]</c>。
+    /// </summary>
+    public async Task<IReadOnlyList<StrategyTenDayLineVolumeRiseRow>> GetTenDayLineVolumeRiseAsync(
+        DateOnly date,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await db.Database
+            .SqlQuery<StrategyTenDayLineVolumeRiseRow>($"exec [dbo].[Strategy10日線放量上漲] @date={date}")
+            .ToListAsync(cancellationToken);
+
+        return rows;
+    }
+
+    /// <summary>
+    /// 執行 <c>[dbo].[Strategy創高後拉回止跌]</c>。
+    /// </summary>
+    public async Task<IReadOnlyList<StrategyNewHighPullbackReversalRow>> GetNewHighPullbackReversalAsync(
+        DateOnly date,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await db.Database
+            .SqlQuery<StrategyNewHighPullbackReversalRow>($"exec [dbo].[Strategy創高後拉回止跌] @date={date}")
+            .ToListAsync(cancellationToken);
+
+        return rows;
+    }
 }

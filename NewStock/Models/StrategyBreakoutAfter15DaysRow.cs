@@ -22,6 +22,8 @@ public sealed class StrategyBreakoutAfter15DaysRow
 
     public double? MA5 { get; set; }
 
+    public double? VolumeMA5 { get; set; }
+
     public double? MA10 { get; set; }
 
     public double? MA20 { get; set; }

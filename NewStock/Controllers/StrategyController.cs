@@ -38,6 +38,66 @@ public class StrategyController(StrategyService strategyService) : ControllerBas
         var summary = rows.Select(static r => new StrategyDayTradeStockSummary(r.StockId, r.StockName)).ToArray();
         return Ok(new StrategyDayTradeResponse(rows.Count, summary, rows));
     }
+
+    /// <summary>
+    /// 隔日沖 V2 候選（對應 SP <c>dbo.[Strategy隔日沖V2]</c>）。
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType(typeof(StrategyDayTradeV2Response), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<StrategyDayTradeV2Response>> DayTradeV2(
+        [FromQuery] DateOnly date,
+        CancellationToken cancellationToken)
+    {
+        var rows = await strategyService.GetDayTradeV2Async(date, cancellationToken).ConfigureAwait(false);
+        var summary = rows.Select(static r => new StrategyDayTradeStockSummary(r.StockId, r.StockName)).ToArray();
+        return Ok(new StrategyDayTradeV2Response(rows.Count, summary, rows));
+    }
+
+    /// <summary>
+    /// 隔日沖 V3 昨日漲停候選（對應 SP <c>dbo.[Strategy隔日沖V3昨日漲停]</c>）。
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType(typeof(StrategyDayTradeV3PreviousLimitUpResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<StrategyDayTradeV3PreviousLimitUpResponse>> DayTradeV3PreviousLimitUp(
+        [FromQuery] DateOnly date,
+        CancellationToken cancellationToken)
+    {
+        var rows = await strategyService.GetDayTradeV3PreviousLimitUpAsync(date, cancellationToken).ConfigureAwait(false);
+        var summary = rows.Select(static r => new StrategyDayTradeStockSummary(r.StockId, r.StockName)).ToArray();
+        return Ok(new StrategyDayTradeV3PreviousLimitUpResponse(rows.Count, summary, rows));
+    }
+
+    /// <summary>
+    /// 10日線放量上漲候選（對應 SP <c>dbo.[Strategy10日線放量上漲]</c>）。
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType(typeof(StrategyTenDayLineVolumeRiseResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<StrategyTenDayLineVolumeRiseResponse>> TenDayLineVolumeRise(
+        [FromQuery] DateOnly date,
+        CancellationToken cancellationToken)
+    {
+        var rows = await strategyService.GetTenDayLineVolumeRiseAsync(date, cancellationToken).ConfigureAwait(false);
+        var summary = rows.Select(static r => new StrategyDayTradeStockSummary(r.StockId, r.StockName)).ToArray();
+        return Ok(new StrategyTenDayLineVolumeRiseResponse(rows.Count, summary, rows));
+    }
+
+    /// <summary>
+    /// 創高後拉回止跌候選（對應 SP <c>dbo.[Strategy創高後拉回止跌]</c>）。
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType(typeof(StrategyNewHighPullbackReversalResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<StrategyNewHighPullbackReversalResponse>> NewHighPullbackReversal(
+        [FromQuery] DateOnly date,
+        CancellationToken cancellationToken)
+    {
+        var rows = await strategyService.GetNewHighPullbackReversalAsync(date, cancellationToken).ConfigureAwait(false);
+        var summary = rows.Select(static r => new StrategyDayTradeStockSummary(r.StockId, r.StockName)).ToArray();
+        return Ok(new StrategyNewHighPullbackReversalResponse(rows.Count, summary, rows));
+    }
 }
 
 /// <summary>
@@ -59,3 +119,23 @@ public sealed record StrategyDayTradeResponse(
     [property: JsonPropertyOrder(0)] int Count,
     [property: JsonPropertyOrder(1)] IReadOnlyList<StrategyDayTradeStockSummary> Result,
     [property: JsonPropertyOrder(2)] IReadOnlyList<StrategyDayTradeRow> DetailResult);
+
+public sealed record StrategyDayTradeV2Response(
+    [property: JsonPropertyOrder(0)] int Count,
+    [property: JsonPropertyOrder(1)] IReadOnlyList<StrategyDayTradeStockSummary> Result,
+    [property: JsonPropertyOrder(2)] IReadOnlyList<StrategyDayTradeV2Row> DetailResult);
+
+public sealed record StrategyDayTradeV3PreviousLimitUpResponse(
+    [property: JsonPropertyOrder(0)] int Count,
+    [property: JsonPropertyOrder(1)] IReadOnlyList<StrategyDayTradeStockSummary> Result,
+    [property: JsonPropertyOrder(2)] IReadOnlyList<StrategyDayTradeV3PreviousLimitUpRow> DetailResult);
+
+public sealed record StrategyTenDayLineVolumeRiseResponse(
+    [property: JsonPropertyOrder(0)] int Count,
+    [property: JsonPropertyOrder(1)] IReadOnlyList<StrategyDayTradeStockSummary> Result,
+    [property: JsonPropertyOrder(2)] IReadOnlyList<StrategyTenDayLineVolumeRiseRow> DetailResult);
+
+public sealed record StrategyNewHighPullbackReversalResponse(
+    [property: JsonPropertyOrder(0)] int Count,
+    [property: JsonPropertyOrder(1)] IReadOnlyList<StrategyDayTradeStockSummary> Result,
+    [property: JsonPropertyOrder(2)] IReadOnlyList<StrategyNewHighPullbackReversalRow> DetailResult);

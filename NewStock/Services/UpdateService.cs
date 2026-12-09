@@ -116,7 +116,7 @@ public class UpdateService
     /// <see cref="StockDayInfo.成交筆數"/> 對應 FinMind <c>Trading_turnover</c>。
     /// 平盤價／漲幅見 <see cref="TaiwanStockPriceResponse.平盤價"/>／<see cref="TaiwanStockPriceResponse.漲幅"/> 與 <see cref="TaiwanStockPriceResponse.Spread"/>。
     /// 若 FinMind 回傳 <c>close</c> 小於等於 0，視為無有效成交價：開高低收與平盤價沿用前一有效盤後收盤價、漲幅寫 0；找不到前一有效收盤價則略過該列。
-    /// 完成日線寫入後，比對「先前最後一筆盤後日」（庫內最大盤後日；若尚無盤後列則見 <see cref="FallbackLatestDateWhenNoStockDayInfo"/>）與本次 <c>tradingDay</c>：若<strong>不同曆週</strong>則以 <see cref="DateOnlyExtensions.GetMondayOfCalendarWeek"/>（<c>tradingDay</c> 所屬曆週之週一，該日休市亦可）呼叫 <see cref="UpdateTaiwanStockWeekKAsync"/>；若<strong>不同曆月</strong>則以 <see cref="DateOnlyExtensions.GetFirstDayOfCalendarMonth"/>（<c>tradingDay</c> 所屬曆月 1 日）呼叫 <see cref="UpdateTaiwanStockMonthKAsync"/>。
+    /// 完成日線寫入後，依 <see cref="周月K資料表"/> 目前最新週／月 K 追補至 <c>tradingDay</c> 的上一個已完成週／月。
     /// （另可於此串接 <see cref="UpdateTaiwanStockKBarAsync"/> 置換當日分 K；為避免 FinMind API 過於頻繁，目前程式已註解關閉，需要時可自行還原。）
     /// </remarks>
     public async Task<UpdateStockDayInfoResult> UpdateStockDayInfoAsync(DateOnly? date = null)
@@ -232,29 +232,8 @@ public class UpdateService
 
         await _db.SaveChangesAsync(cancellationToken);
 
-        UpdateStockPeriodKResult? weekKResult = null;
-        UpdateStockPeriodKResult? monthKResult = null;
-
-        if (latestDateInStockDayInfo.AreInDifferentCalendarWeeks(tradingDay))
-        {
-            var weekMonday = tradingDay.GetMondayOfCalendarWeek();
-            _logger.LogInformation(
-                "StockDayInfo 連動：盤後日與本輪交易日不同曆週，更新週 K… Last盤後={Last:yyyy-MM-dd}, TradingDay={Curr:yyyy-MM-dd}, WeekMonday={WeekMon:yyyy-MM-dd}",
-                latestDateInStockDayInfo,
-                tradingDay,
-                weekMonday);
-            weekKResult = await UpdateTaiwanStockWeekKAsync(weekMonday).ConfigureAwait(false);
-        }
-
-        if (latestDateInStockDayInfo.AreInDifferentCalendarMonths(tradingDay))
-        {
-            var monthFirst = tradingDay.GetFirstDayOfCalendarMonth();
-            _logger.LogInformation(
-                "StockDayInfo 連動：盤後日與本輪交易日不同曆月，更新月 K… MonthFirst={MonthFirst:yyyy-MM-dd}, TradingDay={Curr:yyyy-MM-dd}",
-                monthFirst,
-                tradingDay);
-            monthKResult = await UpdateTaiwanStockMonthKAsync(monthFirst).ConfigureAwait(false);
-        }
+        var weekKResults = await CatchUpTaiwanStockWeekKAsync(tradingDay, cancellationToken).ConfigureAwait(false);
+        var monthKResults = await CatchUpTaiwanStockMonthKAsync(tradingDay, cancellationToken).ConfigureAwait(false);
 
         // 分 K：易觸發 FinMind 限流，暫時關閉；請改呼叫 api/Update/UpdateTaiwanStockKBar。
         /*
@@ -296,6 +275,16 @@ public class UpdateService
                 skippedZeroCloseWithoutPreviousStockIds);
         }
 
+        if (weekKResults.Count > 0)
+        {
+            messages.Add($"已連動追補 {weekKResults.Count} 期週 K（{weekKResults.First().PeriodStart:yyyy-MM-dd}～{weekKResults.Last().PeriodStart:yyyy-MM-dd}）。");
+        }
+
+        if (monthKResults.Count > 0)
+        {
+            messages.Add($"已連動追補 {monthKResults.Count} 期月 K（{monthKResults.First().PeriodStart:yyyy-MM-dd}～{monthKResults.Last().PeriodStart:yyyy-MM-dd}）。");
+        }
+
         var message = messages.Count == 0 ? null : string.Join(" ", messages);
 
         _logger.LogInformation(
@@ -313,8 +302,8 @@ public class UpdateService
             Inserted: inserted,
             SkippedNotInStockInfo: skippedStockIds.Count,
             Message: message,
-            WeekK: weekKResult,
-            MonthK: monthKResult,
+            WeekK: weekKResults.LastOrDefault(),
+            MonthK: monthKResults.LastOrDefault(),
             MinuteK: null); // 分 K 已註解，見上；還原串接後改回 minuteKResult
     }
 
@@ -348,6 +337,76 @@ public class UpdateService
         }
 
         return next.Value;
+    }
+
+    private async Task<List<UpdateStockPeriodKResult>> CatchUpTaiwanStockWeekKAsync(
+        DateOnly tradingDay,
+        CancellationToken cancellationToken)
+    {
+        var targetWeekMonday = tradingDay.GetMondayOfCalendarWeek().AddDays(-7);
+        var latestWeekMonday = await _db.周月K資料表s.AsNoTracking()
+            .Where(x => x.TimeType == StockKBarTimeTypeEnum.Week)
+            .OrderByDescending(x => x.Date)
+            .Select(x => (DateOnly?)x.Date)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!latestWeekMonday.HasValue || latestWeekMonday.Value >= targetWeekMonday)
+            return [];
+
+        var results = new List<UpdateStockPeriodKResult>();
+        for (var weekMonday = latestWeekMonday.Value.AddDays(7);
+             weekMonday <= targetWeekMonday;
+             weekMonday = weekMonday.AddDays(7))
+        {
+            _logger.LogInformation(
+                "StockDayInfo 連動：追補週 K… LatestWeek={Latest:yyyy-MM-dd}, TargetWeek={Target:yyyy-MM-dd}, UpdatingWeek={Week:yyyy-MM-dd}, TradingDay={TradingDay:yyyy-MM-dd}",
+                latestWeekMonday,
+                targetWeekMonday,
+                weekMonday,
+                tradingDay);
+
+            var result = await UpdateTaiwanStockWeekKAsync(weekMonday).ConfigureAwait(false);
+            results.Add(result);
+            _db.ChangeTracker.Clear();
+        }
+
+        return results;
+    }
+
+    private async Task<List<UpdateStockPeriodKResult>> CatchUpTaiwanStockMonthKAsync(
+        DateOnly tradingDay,
+        CancellationToken cancellationToken)
+    {
+        var targetMonthFirst = tradingDay.GetFirstDayOfCalendarMonth().AddMonths(-1);
+        var latestMonthFirst = await _db.周月K資料表s.AsNoTracking()
+            .Where(x => x.TimeType == StockKBarTimeTypeEnum.Month)
+            .OrderByDescending(x => x.Date)
+            .Select(x => (DateOnly?)x.Date)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!latestMonthFirst.HasValue || latestMonthFirst.Value >= targetMonthFirst)
+            return [];
+
+        var results = new List<UpdateStockPeriodKResult>();
+        for (var monthFirst = latestMonthFirst.Value.AddMonths(1);
+             monthFirst <= targetMonthFirst;
+             monthFirst = monthFirst.AddMonths(1))
+        {
+            _logger.LogInformation(
+                "StockDayInfo 連動：追補月 K… LatestMonth={Latest:yyyy-MM-dd}, TargetMonth={Target:yyyy-MM-dd}, UpdatingMonth={Month:yyyy-MM-dd}, TradingDay={TradingDay:yyyy-MM-dd}",
+                latestMonthFirst,
+                targetMonthFirst,
+                monthFirst,
+                tradingDay);
+
+            var result = await UpdateTaiwanStockMonthKAsync(monthFirst).ConfigureAwait(false);
+            results.Add(result);
+            _db.ChangeTracker.Clear();
+        }
+
+        return results;
     }
 
     /// <summary>
@@ -566,7 +625,7 @@ public class UpdateService
     /// <summary>
     /// 單次僅處理<strong>一個</strong>交易日：<see cref="NewStock.EFModels.TaiwanTradingDay"/> 篩選 <c>Date &lt; 2024-01-02</c>；
     /// <paramref name="lastTradingDay"/> 為 null 時取區間內<strong>最早</strong>交易日，否則取<strong>嚴格晚於</strong>該日之下一個交易日。
-    /// 比對上一輪 <paramref name="lastTradingDay"/> 與本輪「下一個」交易日：若<strong>不同曆週</strong>則以該日所屬曆週一（休市亦可）補週 K；若<strong>不同曆月</strong>則以該月 1 日補月 K。首次呼叫 <paramref name="lastTradingDay"/> 為 null 時兩者皆補。回傳之 <see cref="BackfillPeriodKResult.TradingDayProcessed"/> 供下次帶入 <paramref name="lastTradingDay"/>。
+    /// 比對上一輪 <paramref name="lastTradingDay"/> 與本輪「下一個」交易日：若<strong>不同曆週</strong>則以上一輪交易日所屬曆週一（休市亦可）補週 K；若<strong>不同曆月</strong>則以上一輪交易日所屬月份 1 日補月 K。首次呼叫 <paramref name="lastTradingDay"/> 為 null 時兩者皆補，並以本輪交易日作為起點。回傳之 <see cref="BackfillPeriodKResult.TradingDayProcessed"/> 供下次帶入 <paramref name="lastTradingDay"/>。
     /// </summary>
     public async Task<BackfillPeriodKResult> BackfillPeriodKFromTradingDaysAsync(DateOnly? lastTradingDay)
     {
@@ -608,10 +667,12 @@ public class UpdateService
         var weekKUpdated = false;
         if (needWeek)
         {
-            var weekMonday = day.GetMondayOfCalendarWeek();
+            var periodSourceDay = lastTradingDay ?? day;
+            var weekMonday = periodSourceDay.GetMondayOfCalendarWeek();
             _logger.LogInformation(
-                "BackfillPeriodK 單步：上一輪與本輪不同曆週，補週 K WeekMonday={Wm:yyyy-MM-dd}, TradingDay={Td:yyyy-MM-dd}",
+                "BackfillPeriodK 單步：上一輪與本輪不同曆週，補已完成週 K WeekMonday={Wm:yyyy-MM-dd}, PeriodSourceDay={Src:yyyy-MM-dd}, TradingDay={Td:yyyy-MM-dd}",
                 weekMonday,
+                periodSourceDay,
                 day);
             await UpdateTaiwanStockWeekKAsync(weekMonday).ConfigureAwait(false);
             _db.ChangeTracker.Clear();
@@ -621,10 +682,12 @@ public class UpdateService
         var monthKUpdated = false;
         if (needMonth)
         {
-            var monthFirst = day.GetFirstDayOfCalendarMonth();
+            var periodSourceDay = lastTradingDay ?? day;
+            var monthFirst = periodSourceDay.GetFirstDayOfCalendarMonth();
             _logger.LogInformation(
-                "BackfillPeriodK 單步：上一輪與本輪不同曆月，補月 K MonthFirst={Mf:yyyy-MM-dd}, TradingDay={Td:yyyy-MM-dd}",
+                "BackfillPeriodK 單步：上一輪與本輪不同曆月，補已完成月 K MonthFirst={Mf:yyyy-MM-dd}, PeriodSourceDay={Src:yyyy-MM-dd}, TradingDay={Td:yyyy-MM-dd}",
                 monthFirst,
+                periodSourceDay,
                 day);
             await UpdateTaiwanStockMonthKAsync(monthFirst).ConfigureAwait(false);
             _db.ChangeTracker.Clear();
@@ -876,7 +939,7 @@ public sealed record UpdateStockInfoResult(
 /// <summary>
 /// <see cref="UpdateService.UpdateStockDayInfoAsync"/> 之結果摘要；
 /// <see cref="SkippedNotInStockInfo"/> 為 StockInfo 無對應而略過之筆數，<see cref="Message"/> 為情境說明（無略過時為 null）。
-/// <see cref="WeekK"/>／<see cref="MonthK"/> 為本次連動之週／月 K 置換結果；未觸發時為 null。
+/// <see cref="WeekK"/>／<see cref="MonthK"/> 為本次連動追補之最後一期週／月 K 置換結果；未觸發時為 null。
 /// <see cref="MinuteK"/> 若有串接當日分 K 更新則填入；目前已暫停內建分 K，預設為 null。
 /// </summary>
 public sealed record UpdateStockDayInfoResult(
