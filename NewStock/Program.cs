@@ -38,6 +38,7 @@ namespace NewStock
             builder.Services.AddHttpClient<FinmindApiClient>();
             builder.Services.AddScoped<UpdateService>();
             builder.Services.AddScoped<StrategyService>();
+            builder.Services.AddScoped<BacktestService>();
 
             var app = builder.Build();
             var logger = app.Services.GetRequiredService<ILogger<Program>>();

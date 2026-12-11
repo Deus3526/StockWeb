@@ -4,3 +4,15 @@ GET {{NewStock_HostAddress}}/weatherforecast/
 Accept: application/json
 
 ###
+
+POST {{NewStock_HostAddress}}/api/Backtest/Run
+Content-Type: application/json
+Accept: application/json
+
+[
+  { "stockId": 2330, "date": "2026-05-15" },
+  { "stockId": 2317, "date": "2026-05-15" },
+  { "stockId": 2330, "date": "2026-05-18" }
+]
+
+###
