@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using NewStock.Models;
 using NewStock.Services;
 using System.Text.Json.Serialization;
@@ -67,6 +68,48 @@ public class StrategyController(StrategyService strategyService) : ControllerBas
         var rows = await strategyService.GetDayTradeV3PreviousLimitUpAsync(date, cancellationToken).ConfigureAwait(false);
         var summary = rows.Select(static r => new StrategyDayTradeStockSummary(r.StockId, r.StockName)).ToArray();
         return Ok(new StrategyDayTradeV3PreviousLimitUpResponse(rows.Count, summary, rows));
+    }
+
+    /// <summary>
+    /// 隔日沖 V4 候選；起訖日期皆含，回傳股票、日期、收盤價及四條均線。
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType(typeof(IReadOnlyList<StrategyDayTradeV4Row>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<IReadOnlyList<StrategyDayTradeV4Row>>> DayTradeV4(
+        [FromQuery, BindRequired] DateOnly startDate,
+        [FromQuery, BindRequired] DateOnly endDate,
+        CancellationToken cancellationToken)
+    {
+        if (startDate > endDate)
+        {
+            ModelState.AddModelError(nameof(endDate), "endDate 不可早於 startDate。");
+            return ValidationProblem(ModelState);
+        }
+
+        var rows = await strategyService.GetDayTradeV4Async(startDate, endDate, cancellationToken);
+        return Ok(rows);
+    }
+
+    /// <summary>
+    /// 隔日沖 V5 候選；起訖日期皆含，回傳股票、日期及收盤價。
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType(typeof(IReadOnlyList<StrategyDayTradeV5Row>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<IReadOnlyList<StrategyDayTradeV5Row>>> DayTradeV5(
+        [FromQuery, BindRequired] DateOnly startDate,
+        [FromQuery, BindRequired] DateOnly endDate,
+        CancellationToken cancellationToken)
+    {
+        if (startDate > endDate)
+        {
+            ModelState.AddModelError(nameof(endDate), "endDate 不可早於 startDate。");
+            return ValidationProblem(ModelState);
+        }
+
+        var rows = await strategyService.GetDayTradeV5Async(startDate, endDate, cancellationToken);
+        return Ok(rows);
     }
 
     /// <summary>

@@ -66,6 +66,32 @@ public sealed class StrategyService(NewStockContext db)
     }
 
     /// <summary>
+    /// 執行日期區間的 <c>[dbo].[Strategy隔日沖V4]</c>。
+    /// </summary>
+    public async Task<IReadOnlyList<StrategyDayTradeV4Row>> GetDayTradeV4Async(
+        DateOnly startDate,
+        DateOnly endDate,
+        CancellationToken cancellationToken = default)
+    {
+        return await db.Database
+            .SqlQuery<StrategyDayTradeV4Row>($"exec [dbo].[Strategy隔日沖V4] @startDate={startDate}, @endDate={endDate}")
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 執行日期區間的 <c>[dbo].[Strategy隔日沖V5]</c>。
+    /// </summary>
+    public async Task<IReadOnlyList<StrategyDayTradeV5Row>> GetDayTradeV5Async(
+        DateOnly startDate,
+        DateOnly endDate,
+        CancellationToken cancellationToken = default)
+    {
+        return await db.Database
+            .SqlQuery<StrategyDayTradeV5Row>($"exec [dbo].[Strategy隔日沖V5] @startDate={startDate}, @endDate={endDate}")
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
     /// 執行 <c>[dbo].[Strategy10日線放量上漲]</c>。
     /// </summary>
     public async Task<IReadOnlyList<StrategyTenDayLineVolumeRiseRow>> GetTenDayLineVolumeRiseAsync(

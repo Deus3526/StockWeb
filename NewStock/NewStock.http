@@ -5,6 +5,16 @@ Accept: application/json
 
 ###
 
+GET {{NewStock_HostAddress}}/api/Strategy/DayTradeV4?startDate=2026-05-01&endDate=2026-05-29
+Accept: application/json
+
+###
+
+GET {{NewStock_HostAddress}}/api/Strategy/DayTradeV5?startDate=2026-05-01&endDate=2026-05-29
+Accept: application/json
+
+###
+
 POST {{NewStock_HostAddress}}/api/Backtest/Run
 Content-Type: application/json
 Accept: application/json

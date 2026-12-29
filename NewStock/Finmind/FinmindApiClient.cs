@@ -37,7 +37,7 @@ public sealed class FinmindApiClient
             throw new InvalidOperationException("無法解析 FinMind TaiwanStockInfo 回應或缺少 data。");
 
         return baseResponse.Data
-            .Where(x => x.MarketTypeEnum != MarketTypeEnum.Unknown && x.IsEligibleStock())
+            .Where(x => x.MarketTypeEnum != MarketTypeEnum.Unknown && x.MarketTypeEnum != MarketTypeEnum.興櫃 && x.IsEligibleStock())
             .GroupBy(r => r.StockIdShort)
             .Select(g => g.OrderByDescending(r => r.Date).First())
             .ToList();
